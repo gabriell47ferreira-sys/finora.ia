@@ -1,10 +1,10 @@
 import React from 'react';
-import { ArrowUpRight, ArrowDownLeft, Clock, CheckCircle2, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, ArrowDownLeft, Clock, ChevronRight } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 
 export const RecentActivity: React.FC = () => {
-  const { transactions, setActiveTab, openTransactionModal } = useFinance();
+  const { transactions, setActiveTab, openTransactionModal, maskAmount } = useFinance();
 
   // Sort descending by date & created
   const sorted = [...transactions]
@@ -82,7 +82,7 @@ export const RecentActivity: React.FC = () => {
                       isIncome ? 'text-[#32D583]' : 'text-white'
                     }`}
                   >
-                    {isIncome ? '+' : '-'} {formatCurrency(tx.amount)}
+                    {isIncome ? '+' : '-'} {maskAmount(formatCurrency(tx.amount))}
                   </div>
                   <div className="text-[10px] text-[#666] capitalize">
                     {tx.paymentMethod}

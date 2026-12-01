@@ -1,5 +1,6 @@
 import { FinancialSummary, Goal, Transaction, UserProfile, ChatMessage } from '../types/finance';
 import { formatCurrency, formatPercentage } from '../utils/formatters';
+import { decryptText } from './cryptoService';
 
 export interface AIResponse {
   success: boolean;
@@ -11,9 +12,9 @@ const DEFAULT_GEMINI_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string) || ''
 
 // Resilient models pool with automatic fallback in case of high demand spikes
 const GEMINI_MODELS_POOL = [
-  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
   'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
 ];
 
 export async function askFinancialAgent(
@@ -24,7 +25,11 @@ export async function askFinancialAgent(
   profile: UserProfile | null,
   chatHistory: ChatMessage[] = []
 ): Promise<AIResponse> {
-  const activeKey = profile?.apiKeyCustom?.trim() || DEFAULT_GEMINI_KEY;
+  let customKey = profile?.apiKeyCustom?.trim() || '';
+  if (customKey) {
+    customKey = await decryptText(customKey);
+  }
+  const activeKey = customKey || DEFAULT_GEMINI_KEY;
 
   // 1. Prepare structured financial context
   const pendingBills = transactions

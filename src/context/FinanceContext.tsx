@@ -17,6 +17,15 @@ import {
 import { generateFinancialSummary } from '../engine/financeEngine';
 import { getCurrentYearMonth } from '../utils/formatters';
 
+import {
+  downloadFullBackupJSON,
+  downloadTransactionsCSV,
+  validateBackupJSON,
+  restoreDatabaseFromBackup,
+  getLastBackupDate,
+  BackupValidationResult,
+} from '../services/backupService';
+
 export type TabType = 'home' | 'transactions' | 'agent' | 'planning' | 'profile';
 
 interface FinanceContextType {
@@ -25,6 +34,17 @@ interface FinanceContextType {
   setActiveTab: (tab: TabType) => void;
   selectedMonth: string; // 'YYYY-MM'
   setSelectedMonth: (month: string) => void;
+
+  // Privacy Mode
+  isPrivacyMode: boolean;
+  togglePrivacyMode: () => void;
+  maskAmount: (formattedText: string) => string;
+
+  // Backup & Recovery
+  lastBackupDate: string | null;
+  triggerBackupJSON: () => Promise<string>;
+  triggerExportCSV: () => Promise<string>;
+  validateAndRestoreBackupFile: (file: File) => Promise<{ success: boolean; message: string; stats?: BackupValidationResult['stats'] }>;
 
   // Live Data
   transactions: Transaction[];
@@ -71,6 +91,73 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
   const [transactionModalInitialType, setTransactionModalInitialType] = useState<TransactionType>('expense');
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+
+  // Privacy Mode (persisted across sessions)
+  const [isPrivacyMode, setIsPrivacyMode] = useState<boolean>(() => {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem('finora_privacy_mode') === 'true';
+    }
+    return false;
+  });
+
+  const togglePrivacyMode = () => {
+    setIsPrivacyMode((prev) => {
+      const next = !prev;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('finora_privacy_mode', String(next));
+      }
+      return next;
+    });
+  };
+
+  const maskAmount = (formattedText: string): string => {
+    if (!isPrivacyMode) return formattedText;
+    if (formattedText.includes('R$')) return 'R$ ••••••';
+    return '••••••';
+  };
+
+  // Backup & Recovery state & handlers
+  const [lastBackupDate, setLastBackupDate] = useState<string | null>(() => getLastBackupDate());
+
+  const triggerBackupJSON = async (): Promise<string> => {
+    const filename = await downloadFullBackupJSON();
+    setLastBackupDate(getLastBackupDate());
+    return filename;
+  };
+
+  const triggerExportCSV = async (): Promise<string> => {
+    return downloadTransactionsCSV();
+  };
+
+  const validateAndRestoreBackupFile = async (
+    file: File
+  ): Promise<{ success: boolean; message: string; stats?: BackupValidationResult['stats'] }> => {
+    try {
+      const fileText = await file.text();
+      const validation = await validateBackupJSON(fileText);
+
+      if (!validation.valid || !validation.data) {
+        return {
+          success: false,
+          message: validation.error || 'Arquivo de backup inválido ou incompatível.',
+        };
+      }
+
+      await restoreDatabaseFromBackup(validation.data);
+      setLastBackupDate(getLastBackupDate());
+
+      return {
+        success: true,
+        message: 'Backup restaurado com sucesso! Todos os dados foram restabelecidos com integridade.',
+        stats: validation.stats,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : 'Falha ao processar arquivo de backup.',
+      };
+    }
+  };
 
   // Initialize DB once on app mount
   useEffect(() => {
@@ -225,6 +312,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setActiveTab,
         selectedMonth,
         setSelectedMonth,
+        isPrivacyMode,
+        togglePrivacyMode,
+        maskAmount,
+        lastBackupDate,
+        triggerBackupJSON,
+        triggerExportCSV,
+        validateAndRestoreBackupFile,
         transactions,
         categories,
         goals,

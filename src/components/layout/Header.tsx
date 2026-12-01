@@ -1,10 +1,10 @@
 import React from 'react';
-import { Bell, Sparkles, SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Eye, EyeOff } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatDate } from '../../utils/formatters';
 
 export const Header: React.FC = () => {
-  const { profile, setActiveTab } = useFinance();
+  const { profile, setActiveTab, isPrivacyMode, togglePrivacyMode } = useFinance();
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -35,8 +35,8 @@ export const Header: React.FC = () => {
             <span className="text-xs font-semibold text-white">{profile?.name || 'Usuário'}</span>
           </div>
           <div className="flex items-center gap-2 mt-0.5">
-            <div className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#B7FF35]" />
+            <div className="flex items-center gap-1.5">
+              <img src="/favicon.png" alt="FINORA AI" className="w-4 h-4 rounded-sm object-cover" />
               <span className="text-[11px] font-bold tracking-wider text-white">FINORA <span className="text-[#B7FF35]">AI</span></span>
             </div>
             <span className="text-[10px] text-[#666]">•</span>
@@ -45,8 +45,21 @@ export const Header: React.FC = () => {
         </div>
       </div>
 
-      {/* Right: Quick Settings Pill / AI notification */}
+      {/* Right: Quick Privacy Toggle + Settings Pill */}
       <div className="flex items-center gap-2">
+        <button
+          onClick={togglePrivacyMode}
+          className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer ${
+            isPrivacyMode
+              ? 'bg-[#B7FF35]/10 border-[#B7FF35] text-[#B7FF35] shadow-[0_0_12px_rgba(183,255,55,0.25)]'
+              : 'bg-[#151515] border-[#292929] text-[#A1A1A1] hover:text-white hover:border-[#383838]'
+          }`}
+          title={isPrivacyMode ? 'Desativar Modo Privacidade' : 'Ativar Modo Privacidade (Ocultar Saldos)'}
+          aria-label={isPrivacyMode ? 'Desativar Modo Privacidade' : 'Ativar Modo Privacidade'}
+        >
+          {isPrivacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        </button>
+
         <button
           onClick={() => setActiveTab('profile')}
           className="w-10 h-10 rounded-full bg-[#151515] border border-[#292929] flex items-center justify-center text-[#A1A1A1] hover:text-white hover:border-[#383838] transition-colors cursor-pointer"

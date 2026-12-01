@@ -1,11 +1,10 @@
 import React from 'react';
-import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownLeft, Eye, EyeOff } from 'lucide-react';
+import { TrendingUp, TrendingDown, Eye, EyeOff } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { formatCurrency, formatPercentage } from '../../utils/formatters';
 
 export const BalanceCard: React.FC = () => {
-  const { summary } = useFinance();
-  const [showValues, setShowValues] = React.useState(true);
+  const { summary, isPrivacyMode, togglePrivacyMode, maskAmount } = useFinance();
 
   const isNetPositive = summary.monthNetResult >= 0;
 
@@ -20,11 +19,12 @@ export const BalanceCard: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium tracking-wide text-[#A1A1A1] uppercase">Saldo Atual Líquido</span>
             <button
-              onClick={() => setShowValues(!showValues)}
+              onClick={togglePrivacyMode}
               className="text-[#666] hover:text-[#A1A1A1] transition-colors cursor-pointer"
-              aria-label="Alternar visibilidade de valores"
+              aria-label={isPrivacyMode ? 'Revelar valores' : 'Ocultar valores'}
+              title={isPrivacyMode ? 'Revelar valores' : 'Ocultar valores'}
             >
-              {showValues ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              {isPrivacyMode ? <EyeOff className="w-3.5 h-3.5 text-[#B7FF35]" /> : <Eye className="w-3.5 h-3.5" />}
             </button>
           </div>
 
@@ -48,7 +48,7 @@ export const BalanceCard: React.FC = () => {
         {/* Big Balance Number */}
         <div className="flex items-baseline gap-2 mb-5">
           <h1 className="text-3xl font-extrabold tracking-tight text-white">
-            {showValues ? formatCurrency(summary.currentBalance) : 'R$ ••••••'}
+            {maskAmount(formatCurrency(summary.currentBalance))}
           </h1>
         </div>
 
@@ -61,11 +61,11 @@ export const BalanceCard: React.FC = () => {
               <span>Receitas</span>
             </div>
             <div className="text-xs font-bold text-[#32D583] truncate">
-              {showValues ? formatCurrency(summary.monthIncomePaid) : '••••'}
+              {maskAmount(formatCurrency(summary.monthIncomePaid))}
             </div>
             {summary.monthIncomePending > 0 && (
               <div className="text-[9px] text-[#777] truncate mt-0.5">
-                +{formatCurrency(summary.monthIncomePending)} a rec.
+                +{maskAmount(formatCurrency(summary.monthIncomePending))} a rec.
               </div>
             )}
           </div>
@@ -77,11 +77,11 @@ export const BalanceCard: React.FC = () => {
               <span>Despesas</span>
             </div>
             <div className="text-xs font-bold text-[#FF6464] truncate">
-              {showValues ? formatCurrency(summary.monthExpensePaid) : '••••'}
+              {maskAmount(formatCurrency(summary.monthExpensePaid))}
             </div>
             {summary.monthExpensePending > 0 && (
               <div className="text-[9px] text-[#777] truncate mt-0.5">
-                +{formatCurrency(summary.monthExpensePending)} a pagar
+                +{maskAmount(formatCurrency(summary.monthExpensePending))} a pagar
               </div>
             )}
           </div>
@@ -101,7 +101,7 @@ export const BalanceCard: React.FC = () => {
                 isNetPositive ? 'text-[#B7FF35]' : 'text-[#FF6464]'
               }`}
             >
-              {showValues ? formatCurrency(summary.monthNetResult) : '••••'}
+              {maskAmount(formatCurrency(summary.monthNetResult))}
             </div>
             <div className="text-[9px] text-[#777] truncate mt-0.5">
               {isNetPositive ? 'Economizado' : 'Déficit'}

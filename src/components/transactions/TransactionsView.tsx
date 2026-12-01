@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Clock,
   Calendar,
-  Sparkles,
   ChevronDown,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
@@ -28,6 +27,7 @@ export const TransactionsView: React.FC = () => {
     setSelectedMonth,
     openTransactionModal,
     toggleTransactionStatus,
+    maskAmount,
   } = useFinance();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -162,7 +162,7 @@ export const TransactionsView: React.FC = () => {
             </span>
           </div>
           <div className="text-sm font-extrabold text-[#32D583]">
-            +{formatCurrency(monthIncome)}
+            +{maskAmount(formatCurrency(monthIncome))}
           </div>
           {/* Mini aesthetic sparkline curve */}
           <div className="w-full h-1 bg-[#202020] rounded-full mt-2.5 overflow-hidden">
@@ -179,7 +179,7 @@ export const TransactionsView: React.FC = () => {
             </span>
           </div>
           <div className="text-sm font-extrabold text-white">
-            -{formatCurrency(monthExpense)}
+            -{maskAmount(formatCurrency(monthExpense))}
           </div>
           {/* Mini aesthetic sparkline curve */}
           <div className="w-full h-1 bg-[#202020] rounded-full mt-2.5 overflow-hidden">
@@ -337,7 +337,7 @@ export const TransactionsView: React.FC = () => {
                               isIncome ? 'text-[#32D583]' : 'text-white'
                             }`}
                           >
-                            {isIncome ? '+' : '-'} {formatCurrency(tx.amount)}
+                            {isIncome ? '+' : '-'} {maskAmount(formatCurrency(tx.amount))}
                           </div>
                           <div className="text-[9px] text-[#666]">
                             {formatDate(tx.date, 'short')}
