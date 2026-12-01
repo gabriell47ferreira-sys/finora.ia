@@ -63,17 +63,78 @@ export interface UserProfile {
   updatedAt: string;
 }
 
+export type PendingActionType =
+  | 'create_transaction'
+  | 'update_transaction'
+  | 'delete_transaction'
+  | 'create_financial_goal';
+
+export type PendingActionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PendingAIAction {
+  id: string;
+  toolName: PendingActionType;
+  status: PendingActionStatus;
+  title: string;
+  summaryText: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
+  pendingActions?: PendingAIAction[];
   actionCards?: Array<{
     title: string;
     subtitle?: string;
     value?: string;
     type?: 'stat' | 'alert' | 'recommendation' | 'shortcut';
   }>;
+}
+
+export type DetectedOperationKind =
+  | 'pix_received'
+  | 'pix_sent'
+  | 'transfer'
+  | 'card_purchase'
+  | 'debit_purchase'
+  | 'boleto'
+  | 'salary'
+  | 'refund'
+  | 'cashback'
+  | 'fee'
+  | 'other';
+
+export type DetectedTransactionStatus = 'pending' | 'approved' | 'ignored';
+
+export interface RawNotificationInput {
+  id: string;
+  packageName: string;
+  title: string;
+  text: string;
+  postTime: number;
+}
+
+export interface DetectedTransaction {
+  id: string;
+  sourceApp: string;
+  packageName: string;
+  rawTitle: string;
+  rawSummary: string;
+  description: string;
+  amount: number; // always integer cents
+  type: TransactionType;
+  operationKind: DetectedOperationKind;
+  category: string;
+  paymentMethod: PaymentMethod;
+  date: string; // 'YYYY-MM-DD'
+  detectedAt: string; // ISO
+  status: DetectedTransactionStatus;
+  confidence: 'deterministic' | 'ai';
+  fingerprint: string;
 }
 
 export interface FinancialSummary {

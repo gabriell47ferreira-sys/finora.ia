@@ -6,24 +6,36 @@ import {
   Bot,
   User as UserIcon,
   Trash2,
-  AlertCircle,
-  HelpCircle,
   ChevronRight,
-  TrendingDown,
-  Check,
+  Square,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
 import { askFinancialAgent } from '../../services/aiService';
-import { ChatMessage } from '../../types/finance';
+import { executeApprovedPendingAction } from '../../services/aiAgentOrchestrator';
+import { ChatMessage, PendingAIAction } from '../../types/finance';
+import { PendingActionCard } from './PendingActionCard';
 
 export const AgentView: React.FC = () => {
-  const { summary, goals, transactions, profile, updateProfile, setActiveTab } = useFinance();
+  const {
+    summary,
+    goals,
+    transactions,
+    budgets,
+    profile,
+    updateProfile,
+    addTransaction,
+    updateTransaction,
+    deleteTransaction,
+    addGoal,
+    maskAmount,
+  } = useFinance();
 
   const [inputMessage, setInputMessage] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Chat messages stored in Dexie
   const messages =
@@ -38,11 +50,11 @@ export const AgentView: React.FC = () => {
   }, [messages, isTyping]);
 
   const quickPrompts = [
+    'Gastei R$ 45 no almoço hoje',
     'Quanto gastei este mês?',
     'Onde estou gastando mais?',
     'Quais contas ainda preciso pagar?',
-    'Consigo economizar R$ 500 por mês?',
-    'Como devo organizar meu salário?',
+    'Como está minha regra 50/30/20?',
   ];
 
   const handleSendMessage = async (textToSend?: string) => {
@@ -60,6 +72,8 @@ export const AgentView: React.FC = () => {
     };
     await db.chatMessages.add(userMsg);
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setIsTyping(true);
 
     try {
@@ -69,7 +83,9 @@ export const AgentView: React.FC = () => {
         goals,
         transactions,
         profile,
-        messages
+        messages,
+        budgets,
+        controller.signal
       );
 
       const assistantMsg: ChatMessage = {
@@ -77,6 +93,10 @@ export const AgentView: React.FC = () => {
         role: 'assistant',
         content: response.content,
         timestamp: new Date().toISOString(),
+        pendingActions:
+          response.pendingActions && response.pendingActions.length > 0
+            ? response.pendingActions
+            : undefined,
       };
       await db.chatMessages.add(assistantMsg);
     } catch (err: any) {
@@ -88,8 +108,42 @@ export const AgentView: React.FC = () => {
       };
       await db.chatMessages.add(errorMsg);
     } finally {
+      abortControllerRef.current = null;
       setIsTyping(false);
     }
+  };
+
+  const handleCancelRequest = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const updateActionStatusInMessage = async (
+    msgId: string,
+    actionId: string,
+    newStatus: 'approved' | 'rejected'
+  ) => {
+    const msg = await db.chatMessages.get(msgId);
+    if (!msg?.pendingActions) return;
+    const updatedActions = msg.pendingActions.map((act) =>
+      act.id === actionId ? { ...act, status: newStatus } : act
+    );
+    await db.chatMessages.update(msgId, { pendingActions: updatedActions });
+  };
+
+  const handleApproveAction = async (msgId: string, action: PendingAIAction) => {
+    const result = await executeApprovedPendingAction(action, {
+      addTransaction,
+      updateTransaction,
+      deleteTransaction,
+      addGoal,
+    });
+    if (result.success) {
+      await updateActionStatusInMessage(msgId, action.id, 'approved');
+    }
+  };
+
+  const handleRejectAction = async (msgId: string, action: PendingAIAction) => {
+    await updateActionStatusInMessage(msgId, action.id, 'rejected');
   };
 
   const handleClearHistory = async () => {
@@ -193,14 +247,27 @@ export const AgentView: React.FC = () => {
                   </div>
                 )}
 
-                <div
-                  className={`max-w-[85%] rounded-3xl px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap ${
-                    isUser
-                      ? 'bg-[#B7FF35] text-black font-medium rounded-tr-xs'
-                      : 'bg-[#151515] border border-[#262626] text-[#E0E0E0] rounded-tl-xs shadow-md'
-                  }`}
-                >
-                  {msg.content}
+                <div className="max-w-[85%] space-y-1.5">
+                  <div
+                    className={`rounded-3xl px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap ${
+                      isUser
+                        ? 'bg-[#B7FF35] text-black font-medium rounded-tr-xs'
+                        : 'bg-[#151515] border border-[#262626] text-[#E0E0E0] rounded-tl-xs shadow-md'
+                    }`}
+                  >
+                    {msg.content}
+                  </div>
+
+                  {!isUser &&
+                    msg.pendingActions?.map((action) => (
+                      <PendingActionCard
+                        key={action.id}
+                        action={action}
+                        maskAmount={maskAmount}
+                        onApprove={(act) => handleApproveAction(msg.id, act)}
+                        onReject={(act) => handleRejectAction(msg.id, act)}
+                      />
+                    ))}
                 </div>
 
                 {isUser && (
@@ -250,13 +317,24 @@ export const AgentView: React.FC = () => {
             onChange={(e) => setInputMessage(e.target.value)}
             className="w-full bg-[#151515] border border-[#292929] rounded-2xl pl-4 pr-12 py-3 text-xs text-white placeholder-[#666] focus:outline-none focus:border-[#B7FF35] disabled:opacity-50"
           />
-          <button
-            type="submit"
-            disabled={!profile?.aiExternalConsent || !inputMessage.trim() || isTyping}
-            className="absolute right-2 w-8 h-8 rounded-xl bg-[#B7FF35] text-black flex items-center justify-center hover:opacity-90 active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
-          >
-            <Send className="w-4 h-4 stroke-[2.5]" />
-          </button>
+          {isTyping ? (
+            <button
+              type="button"
+              onClick={handleCancelRequest}
+              title="Cancelar solicitação"
+              className="absolute right-2 w-8 h-8 rounded-xl bg-[#2A2A2A] text-[#FF6464] border border-[#FF6464]/40 flex items-center justify-center hover:bg-[#333] transition-all cursor-pointer"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!profile?.aiExternalConsent || !inputMessage.trim()}
+              className="absolute right-2 w-8 h-8 rounded-xl bg-[#B7FF35] text-black flex items-center justify-center hover:opacity-90 active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            >
+              <Send className="w-4 h-4 stroke-[2.5]" />
+            </button>
+          )}
         </form>
       </div>
     </div>

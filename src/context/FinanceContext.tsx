@@ -25,8 +25,12 @@ import {
   getLastBackupDate,
   BackupValidationResult,
 } from '../services/backupService';
+import {
+  subscribeRealtimeAndroidNotifications,
+  syncPendingAndroidNotifications,
+} from '../services/notificationBridge';
 
-export type TabType = 'home' | 'transactions' | 'agent' | 'planning' | 'profile';
+export type TabType = 'home' | 'transactions' | 'agent' | 'planning' | 'profile' | 'activity';
 
 interface FinanceContextType {
   // Navigation & Month
@@ -118,6 +122,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Backup & Recovery state & handlers
   const [lastBackupDate, setLastBackupDate] = useState<string | null>(() => getLastBackupDate());
+
+  // Sync Android financial notifications on startup and listen in real time
+  useEffect(() => {
+    let cleanup = () => {};
+    syncPendingAndroidNotifications().catch(() => {});
+    subscribeRealtimeAndroidNotifications()
+      .then((unsub) => {
+        cleanup = unsub;
+      })
+      .catch(() => {});
+    return () => {
+      cleanup();
+    };
+  }, []);
 
   const triggerBackupJSON = async (): Promise<string> => {
     const filename = await downloadFullBackupJSON();

@@ -11,12 +11,18 @@ import {
   Key,
   FileSpreadsheet,
   Clock,
+  Lock,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { resetDatabase } from '../../db/database';
 import { toCents, formatDate } from '../../utils/formatters';
 import { encryptText, decryptText } from '../../services/cryptoService';
 import { BackupValidationResult, validateBackupJSON } from '../../services/backupService';
+import {
+  disablePrivacyPin,
+  isPrivacyLockEnabled,
+  setPrivacyPin,
+} from '../../services/privacyLockService';
 
 export const ProfileView: React.FC = () => {
   const {
@@ -33,6 +39,9 @@ export const ProfileView: React.FC = () => {
     profile ? (profile.initialBalance / 100).toFixed(2) : '0.00'
   );
   const [apiKeyCustom, setApiKeyCustom] = useState('');
+  const [pinEnabled, setPinEnabled] = useState<boolean>(() => isPrivacyLockEnabled());
+  const [newPin, setNewPin] = useState('');
+  const [pinFeedback, setPinFeedback] = useState<string | null>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [backupSuccessMsg, setBackupSuccessMsg] = useState<string | null>(null);
@@ -271,6 +280,62 @@ export const ProfileView: React.FC = () => {
               }`}
             />
           </button>
+        </div>
+
+        {/* Bloqueio por PIN local */}
+        <div className="bg-[#1c1c1c] border border-[#2a2a2a] rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-[#B7FF35]" />
+              <div>
+                <div className="text-xs font-bold text-white">Bloqueio de Privacidade (PIN)</div>
+                <div className="text-[10px] text-[#777]">
+                  {pinEnabled ? 'Ativo na abertura do aplicativo' : 'Desativado'}
+                </div>
+              </div>
+            </div>
+            {pinEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  disablePrivacyPin();
+                  setPinEnabled(false);
+                  setPinFeedback('Bloqueio por PIN desativado.');
+                }}
+                className="text-[11px] font-bold text-[#FF6464] hover:underline cursor-pointer"
+              >
+                Desativar
+              </button>
+            )}
+          </div>
+
+          {!pinEnabled && (
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="PIN (4 a 6 dígitos)"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                className="flex-1 bg-[#121212] border border-[#2F2F2F] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#B7FF35]"
+              />
+              <button
+                type="button"
+                disabled={newPin.length < 4}
+                onClick={async () => {
+                  await setPrivacyPin(newPin);
+                  setPinEnabled(true);
+                  setNewPin('');
+                  setPinFeedback('Bloqueio por PIN ativado com hash seguro!');
+                }}
+                className="px-3 py-2 rounded-xl bg-[#B7FF35] text-black text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Ativar PIN
+              </button>
+            </div>
+          )}
+          {pinFeedback && <p className="text-[11px] text-[#B7FF35]">{pinFeedback}</p>}
         </div>
       </div>
 

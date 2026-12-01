@@ -6,6 +6,7 @@ import {
   CategoryBudget,
   UserProfile,
   ChatMessage,
+  DetectedTransaction,
 } from '../types/finance';
 
 export class FinoraDatabase extends Dexie {
@@ -15,6 +16,7 @@ export class FinoraDatabase extends Dexie {
   budgets!: Table<CategoryBudget, string>;
   profile!: Table<UserProfile, string>;
   chatMessages!: Table<ChatMessage, string>;
+  detectedTransactions!: Table<DetectedTransaction, string>;
 
   constructor() {
     super('FinoraDB');
@@ -26,6 +28,16 @@ export class FinoraDatabase extends Dexie {
       budgets: 'id, category, month',
       profile: 'id',
       chatMessages: 'id, timestamp, role',
+    });
+
+    this.version(2).stores({
+      transactions: 'id, date, type, category, status, isRecurring, createdAt',
+      categories: 'id, name, type, isCustom',
+      goals: 'id, deadline, createdAt',
+      budgets: 'id, category, month',
+      profile: 'id',
+      chatMessages: 'id, timestamp, role',
+      detectedTransactions: 'id, status, detectedAt, fingerprint, date',
     });
   }
 }
@@ -197,6 +209,7 @@ export async function resetDatabase(): Promise<void> {
     db.budgets.clear(),
     db.profile.clear(),
     db.chatMessages.clear(),
+    db.detectedTransactions.clear(),
   ]);
   await initializeDatabase();
 }
