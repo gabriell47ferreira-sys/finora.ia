@@ -18,18 +18,21 @@ android {
     }
     signingConfigs {
         release {
-            def ksPath = System.getenv("FINORA_KEYSTORE_PATH")
-            if (ksPath) {
-                storeFile file(ksPath)
-                storePassword System.getenv("FINORA_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("FINORA_KEYSTORE_ALIAS")
-                keyPassword System.getenv("FINORA_KEY_PASSWORD")
+            def ksPath = project.findProperty("FINORA_KEYSTORE_PATH") ?: System.getenv("FINORA_KEYSTORE_PATH")
+            def ksPass = project.findProperty("FINORA_KEYSTORE_PASSWORD") ?: System.getenv("FINORA_KEYSTORE_PASSWORD")
+            def kAlias = project.findProperty("FINORA_KEY_ALIAS") ?: System.getenv("FINORA_KEY_ALIAS")
+            def kPass = project.findProperty("FINORA_KEY_PASSWORD") ?: System.getenv("FINORA_KEY_PASSWORD")
+            if (ksPath && ksPass && kAlias && kPass) {
+                storeFile file(ksPath.toString())
+                storePassword ksPass.toString()
+                keyAlias kAlias.toString()
+                keyPassword kPass.toString()
             }
         }
     }
     buildTypes {
         release {
-            if (System.getenv("FINORA_KEYSTORE_PATH")) {
+            if (project.findProperty("FINORA_KEYSTORE_PATH") ?: System.getenv("FINORA_KEYSTORE_PATH")) {
                 signingConfig signingConfigs.release
             }
             minifyEnabled false
