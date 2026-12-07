@@ -93,13 +93,13 @@ jobs:
       - name: Build Signed Android Release APK
         run: |
           cd android
-          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee ../gradle_output.txt
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee ../gradle_output.txt
         continue-on-error: true
 
       - name: Validate Gradle Build Output
         run: |
           if ! grep -q "BUILD SUCCESSFUL" gradle_output.txt; then
-            tail -n 35 gradle_output.txt | while IFS= read -r line; do
+            (grep -A 25 "FAILURE:" gradle_output.txt || tail -n 35 gradle_output.txt) | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1
