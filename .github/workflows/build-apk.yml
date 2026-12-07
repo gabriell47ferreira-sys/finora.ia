@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release APK
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build & Package Android APK
+    name: Build & Package Signed Android Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -41,6 +41,11 @@ jobs:
       - name: Install Node Dependencies
         run: npm ci || npm install
 
+      - name: Run TypeScript & Unit Tests
+        run: |
+          npx tsc -b
+          npm test -- --run
+
       - name: Build Web Application
         run: npm run build
 
@@ -50,13 +55,45 @@ jobs:
           cp -r dist/* android/app/src/main/assets/public/
           npx cap sync android --no-build || true
 
+      - name: Prepare Release Signing Keystore
+        id: keystore
+        env:
+          SECRET_KS_B64: ${{ secrets.FINORA_KEYSTORE_BASE64 }}
+          SECRET_KS_PASS: ${{ secrets.FINORA_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.FINORA_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.FINORA_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${{ runner.temp }}/finora-release.jks"
+          if [ -n "$SECRET_KS_B64" ]; then
+            echo "$SECRET_KS_B64" | base64 --decode > "$KS_PATH"
+            echo "FINORA_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "FINORA_KEYSTORE_PASSWORD=$SECRET_KS_PASS" >> "$GITHUB_ENV"
+            echo "FINORA_KEY_ALIAS=${SECRET_KEY_ALIAS:-finora}" >> "$GITHUB_ENV"
+            echo "FINORA_KEY_PASSWORD=${SECRET_KEY_PASS:-$SECRET_KS_PASS}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=persistent-secret" >> "$GITHUB_ENV"
+          else
+            echo "::warning::GitHub Secrets de keystore (FINORA_KEYSTORE_BASE64) não configurados. Gerando keystore de release temporário para este build; configure os Secrets para preservar assinatura entre futuras atualizações."
+            GEN_PASS=$(openssl rand -hex 16)
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias finora \
+              -storepass "$GEN_PASS" -keypass "$GEN_PASS" \
+              -dname "CN=FINORA AI, O=FINORA, C=BR"
+            echo "FINORA_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "FINORA_KEYSTORE_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "FINORA_KEY_ALIAS=finora" >> "$GITHUB_ENV"
+            echo "FINORA_KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=ephemeral-release" >> "$GITHUB_ENV"
+          fi
+
       - name: Grant Execute Permission to Gradle
         run: chmod +x android/gradlew
 
-      - name: Build Android Debug APK
+      - name: Build Signed Android Release APK
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee ../gradle_output.txt
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee ../gradle_output.txt
         continue-on-error: true
 
       - name: Validate Gradle Build Output
@@ -68,38 +105,62 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare APK for Distribution
+      - name: Verify APK Signature, Package, Version & SHA-256
+        id: apk_meta
         run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_NAME="finora-ai-v${APP_VERSION}.apk"
           mkdir -p release-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/finora-ai-v1.0.apk
+          cp "$APK_SRC" "release-apk/$APK_NAME"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+
+          "$APKSIGNER" verify --print-certs "release-apk/$APK_NAME"
+          "$AAPT2" dump badging "release-apk/$APK_NAME" | grep -E "package:|sdkVersion:|targetSdkVersion:"
+
+          SHA256=$(sha256sum "release-apk/$APK_NAME" | awk '{print $1}')
+          SIZE_BYTES=$(stat -c%s "release-apk/$APK_NAME")
+
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "size_bytes=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+
+          echo "APK=$APK_NAME | Size=${SIZE_BYTES} bytes | SHA256=$SHA256 | Signing=${SIGNING_MODE}"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: finora-ai-v1.0-apk
-          path: release-apk/finora-ai-v1.0.apk
+          name: finora-ai-v${{ steps.apk_meta.outputs.version }}-apk
+          path: release-apk/${{ steps.apk_meta.outputs.apk_name }}
           retention-days: 30
 
-      - name: Create GitHub Release with APK
+      - name: Create GitHub Release with Signed APK
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         with:
-          tag_name: v1.0.0-apk
-          name: FINORA AI v1.0.0 — Android APK
+          tag_name: ${{ steps.apk_meta.outputs.tag }}
+          name: FINORA AI v${{ steps.apk_meta.outputs.version }} — Android Release APK
           body: |
-            ## 📱 FINORA AI — Download do APK Oficial
-            
-            Baixe e instale o aplicativo Android oficial do **FINORA AI**:
-            
-            - ⚡ **Offline & Local-First**: Seus dados financeiros ficam seguros no seu aparelho.
-            - 🤖 **Assistente com Inteligência Artificial**: Análise e consultoria financeira avançada.
-            - 🎯 **Planejamento & Metas**: Controle de orçamento com base na regra 50/30/20.
-            
-            ### Como instalar:
-            1. Baixe o arquivo **finora-ai-v1.0.apk** abaixo.
-            2. Abra o arquivo baixado nas notificações ou no gerenciador de arquivos do celular.
-            3. Se necessário, permita a instalação de apps de fontes desconhecidas no navegador.
-            4. Conclua a instalação e abra o app!
-          files: release-apk/finora-ai-v1.0.apk
+            ## 📱 FINORA AI v${{ steps.apk_meta.outputs.version }} — Release Oficial Android
+
+            - **Arquivo:** `${{ steps.apk_meta.outputs.apk_name }}`
+            - **Package ID:** `com.finora.app`
+            - **Tamanho:** `${{ steps.apk_meta.outputs.size_bytes }}` bytes
+            - **SHA-256:** `${{ steps.apk_meta.outputs.sha256 }}`
+            - **Assinatura:** Release APK verificada com `apksigner` (`${{ env.SIGNING_MODE }}`)
+
+            ### ⚠️ Nota sobre atualização da v1.0.0-apk:
+            Caso tenha a versão `v1.0.0-apk` (build debug anterior) instalada no aparelho, faça um **Backup JSON** em *Perfil → Gerenciamento de Dados*, desinstale a versão antiga, instale este APK `v${{ steps.apk_meta.outputs.version }}` e restaure seu backup.
+
+            ### Novidades desta versão:
+            - 🛡️ Backup/Restauração JSON + CSV, criptografia AES-GCM, Modo Privacidade e Bloqueio por PIN.
+            - 🤖 Agente Financeiro com Function Calling e aprovação obrigatória (`PendingActionCard`).
+            - 🔔 Smart Notification Monitor nativo Android (`NotificationListenerService`) e Central de Atividades.
+            - ⚡ Code Splitting (`React.lazy`) e nova identidade visual.
+          files: release-apk/${{ steps.apk_meta.outputs.apk_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
