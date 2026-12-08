@@ -66,11 +66,37 @@ export const DEFAULT_CATEGORIES: Category[] = [
 ];
 
 /**
- * Initializes the database in a clean state with Gemini key configured.
+ * Versão atual do termo de consentimento de IA.
+ * v2: consentimento passa a ser opt-in explícito (antes era ligado automaticamente).
+ */
+export const AI_CONSENT_VERSION = 2;
+
+/**
+ * Migração de privacidade para perfis criados antes da v2:
+ *  - versões anteriores gravavam a chave Gemini do build em texto puro no perfil e ligavam o
+ *    consentimento sem perguntar. Chaves digitadas pelo usuário eram salvas criptografadas
+ *    (formato "IV:CIPHERTEXT", com ':'), então só removemos valores sem esse formato;
+ *  - o consentimento volta a "não autorizado" até o usuário aceitar de novo.
+ */
+export function migrateProfilePrivacy(profile: UserProfile): Partial<UserProfile> | null {
+  if ((profile.aiConsentVersion ?? 0) >= AI_CONSENT_VERSION) return null;
+
+  const updates: Partial<UserProfile> = {
+    aiExternalConsent: false,
+    aiConsentVersion: AI_CONSENT_VERSION,
+  };
+  if (profile.apiKeyCustom && !profile.apiKeyCustom.includes(':')) {
+    updates.apiKeyCustom = undefined;
+  }
+  return updates;
+}
+
+/**
+ * Initializes the database in a clean state.
  */
 export async function initializeDatabase(): Promise<void> {
   const profile = await db.profile.get('user_profile');
-  const GEMINI_DEFAULT_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string) || '';
+  const nowIso = new Date().toISOString();
 
   if (!profile) {
     const defaultProfile: UserProfile = {
@@ -78,23 +104,22 @@ export async function initializeDatabase(): Promise<void> {
       name: 'Você',
       initialBalance: 0,
       currency: 'BRL',
-      aiExternalConsent: true,
-      apiKeyCustom: GEMINI_DEFAULT_KEY,
+      aiExternalConsent: false, // opt-in explícito na aba Assistente ou no Perfil
+      aiConsentVersion: AI_CONSENT_VERSION,
       hasCompletedOnboarding: true,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     await db.profile.put(defaultProfile);
   } else {
-    // If previous profile was created with demo name or balance, clean it up to pristine state and ensure Gemini key is set
-    if (profile.name === 'John Smith' || profile.initialBalance === 3429050 || !profile.apiKeyCustom) {
-      await db.profile.update('user_profile', {
-        name: profile.name === 'John Smith' ? 'Você' : profile.name,
-        initialBalance: profile.initialBalance === 3429050 ? 0 : profile.initialBalance,
-        apiKeyCustom: GEMINI_DEFAULT_KEY,
-        aiExternalConsent: true,
-        updatedAt: new Date().toISOString(),
-      });
+    const updates: Partial<UserProfile> = { ...(migrateProfilePrivacy(profile) || {}) };
+
+    // Limpa resquícios do perfil de demonstração
+    if (profile.name === 'John Smith') updates.name = 'Você';
+    if (profile.initialBalance === 3429050) updates.initialBalance = 0;
+
+    if (Object.keys(updates).length > 0) {
+      await db.profile.update('user_profile', { ...updates, updatedAt: nowIso });
     }
   }
 

@@ -18,8 +18,6 @@ export interface AIResponse {
   isUnavailable?: boolean;
 }
 
-const DEFAULT_GEMINI_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string) || '';
-
 export async function askFinancialAgent(
   userQuestion: string,
   summary: FinancialSummary,
@@ -34,7 +32,8 @@ export async function askFinancialAgent(
   if (customKey) {
     customKey = await decryptText(customKey);
   }
-  const activeKey = customKey || DEFAULT_GEMINI_KEY;
+  // Sem chave própria, o orquestrador usa o proxy /api/chat (chave fica só no servidor)
+  const activeKey = customKey || undefined;
 
   const historyPayload = chatHistory.slice(-8).map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',

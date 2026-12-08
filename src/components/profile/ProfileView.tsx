@@ -57,8 +57,11 @@ export const ProfileView: React.FC = () => {
   useEffect(() => {
     if (profile?.apiKeyCustom) {
       decryptText(profile.apiKeyCustom).then((decrypted) => {
-        setApiKeyCustom(decrypted || profile.apiKeyCustom || '');
+        // Nunca exibe o valor criptografado bruto se a descriptografia falhar
+        setApiKeyCustom(decrypted || '');
       });
+    } else {
+      setApiKeyCustom('');
     }
   }, [profile?.apiKeyCustom]);
 
@@ -257,7 +260,7 @@ export const ProfileView: React.FC = () => {
         </div>
 
         <p className="text-xs text-[#A1A1A1] leading-relaxed">
-          Para responder a dúvidas contextuais, o FINORA envia ao modelo de IA apenas os totais consolidados e categorias relevantes calculadas pelo motor financeiro. Nenhum dado pessoal identificável ou credencial bancária é transmitido.
+          Com a autorização ativa, o FINORA envia ao Google Gemini suas mensagens ao assistente, saldos e totais do mês, gastos por categoria, metas e a descrição, valor e data de lançamentos recentes e contas pendentes. Com o monitor de notificações ativo, notificações bancárias que o app não consegue ler sozinho também podem ser enviadas para interpretação. Senhas e credenciais bancárias nunca são transmitidas. Sem autorização, nada é enviado e o assistente fica desativado.
         </p>
 
         <div className="bg-[#1c1c1c] border border-[#2a2a2a] rounded-2xl p-3.5 flex items-center justify-between">

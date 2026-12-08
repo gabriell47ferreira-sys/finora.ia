@@ -5,6 +5,8 @@ import {
   RawNotificationInput,
   TransactionType,
 } from '../types/finance';
+import { toLocalISODate } from '../utils/formatters';
+import { generateGeminiContent, isAiAvailable } from './geminiClient';
 
 const PACKAGE_TO_BANK: Record<string, string> = {
   'com.nu.production': 'Nubank',
@@ -200,7 +202,7 @@ export function parseNotificationDeterministic(
   const textLower = combined.toLowerCase();
   const op = classifyOperation(textLower);
   const sourceApp = resolveSourceApp(input.packageName);
-  const dateISO = new Date(input.postTime || Date.now()).toISOString().split('T')[0];
+  const dateISO = toLocalISODate(new Date(input.postTime || Date.now()));
   const category = inferCategoryFromText(textLower, op.type);
   const fingerprint = buildNotificationFingerprint(
     input.packageName,
@@ -247,7 +249,7 @@ export async function parseNotificationHybrid(
     return deterministic;
   }
 
-  if (!options?.allowAiFallback || !options.apiKey) {
+  if (!options?.allowAiFallback || !isAiAvailable(options.apiKey)) {
     return null;
   }
 
@@ -257,19 +259,16 @@ export async function parseNotificationHybrid(
 Título: "${input.title}"
 Texto: "${input.text}"`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${options.apiKey}`,
+    const res = await generateGeminiContent(
+      'gemini-2.5-flash-lite',
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      },
+      { apiKey: options.apiKey }
     );
 
     if (!res.ok) return null;
@@ -283,7 +282,7 @@ Texto: "${input.text}"`;
     }
 
     const amountCents = Math.round(parsed.amountBrl * 100);
-    const dateISO = new Date(input.postTime || Date.now()).toISOString().split('T')[0];
+    const dateISO = toLocalISODate(new Date(input.postTime || Date.now()));
     const sourceApp = resolveSourceApp(input.packageName);
     const type: TransactionType = parsed.type === 'income' ? 'income' : 'expense';
 

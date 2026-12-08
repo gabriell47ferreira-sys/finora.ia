@@ -194,7 +194,7 @@ export const AgentView: React.FC = () => {
             <span className="text-xs font-bold">Autorização de Processamento Necessária</span>
           </div>
           <p className="text-[11px] text-[#ccc] leading-relaxed">
-            Para que o assistente responda suas dúvidas, os totais consolidados calculados pelo sistema serão processados pelo modelo de IA. Nenhum dado pessoal sensível ou bancário é compartilhado.
+            Para responder, o assistente envia ao Google Gemini suas mensagens e os dados financeiros necessários: saldos e totais do mês, gastos por categoria, metas e a descrição, valor e data de lançamentos recentes e contas pendentes. Com o monitor de notificações ativo, notificações bancárias que o app não consegue ler sozinho também podem ser enviadas. Senhas e credenciais bancárias nunca são enviadas. Você pode revogar esta autorização a qualquer momento no Perfil.
           </p>
           <button
             onClick={handleAuthorizeConsent}

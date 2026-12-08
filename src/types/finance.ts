@@ -58,7 +58,8 @@ export interface UserProfile {
   currency: string; // 'BRL'
   aiExternalConsent: boolean; // explicit user opt-in required for sending to AI endpoint
   hasCompletedOnboarding: boolean;
-  apiKeyCustom?: string; // optional user custom OpenAI key stored in client localStorage if Vercel serverless has none
+  apiKeyCustom?: string; // chave Gemini própria do usuário (criptografada localmente)
+  aiConsentVersion?: number; // versão do termo de consentimento já tratada pela migração
   createdAt: string;
   updatedAt: string;
 }

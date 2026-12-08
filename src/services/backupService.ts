@@ -4,12 +4,12 @@
  */
 
 import { z } from 'zod';
-import { db } from '../db/database';
+import { db, migrateProfilePrivacy } from '../db/database';
 import {
   Transaction,
   Category,
 } from '../types/finance';
-import { fromCents } from '../utils/formatters';
+import { fromCents, toLocalISODate } from '../utils/formatters';
 
 const LAST_BACKUP_KEY = 'finora_last_backup_timestamp';
 
@@ -70,6 +70,7 @@ export const UserProfileBackupSchema = z.object({
   aiExternalConsent: z.boolean(),
   hasCompletedOnboarding: z.boolean(),
   apiKeyCustom: z.string().optional(),
+  aiConsentVersion: z.number().int().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -160,7 +161,7 @@ export async function downloadFullBackupJSON(): Promise<string> {
   const jsonString = JSON.stringify(backup, null, 2);
   const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
 
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = toLocalISODate();
   const fileName = `finora-backup-v1-${dateStr}.json`;
 
   triggerFileDownload(blob, fileName);
@@ -235,7 +236,7 @@ export async function downloadTransactionsCSV(): Promise<string> {
   const csvContent = generateTransactionsCSV(transactions, categories);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
 
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = toLocalISODate();
   const fileName = `finora-extrato-${dateStr}.csv`;
 
   triggerFileDownload(blob, fileName);
@@ -328,7 +329,13 @@ export async function restoreDatabaseFromBackup(backupData: BackupDataV1): Promi
 
       // 2. Insert records from validated backup
       if (backupData.profile) {
-        await db.profile.put(backupData.profile);
+        // Backups antigos podem trazer a chave embutida em texto puro e consentimento automático
+        const privacyFix = migrateProfilePrivacy(backupData.profile) || {};
+        const restoredProfile = { ...backupData.profile, ...privacyFix };
+        if ('apiKeyCustom' in privacyFix && privacyFix.apiKeyCustom === undefined) {
+          delete restoredProfile.apiKeyCustom;
+        }
+        await db.profile.put(restoredProfile);
       }
       if (backupData.transactions.length > 0) {
         await db.transactions.bulkAdd(backupData.transactions);

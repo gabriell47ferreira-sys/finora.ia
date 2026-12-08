@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { X, Target, Trash2 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { Goal } from '../../types/finance';
-import { toCents, fromCents } from '../../utils/formatters';
+import { toCents } from '../../utils/formatters';
 
 interface GoalModalProps {
   isOpen: boolean;

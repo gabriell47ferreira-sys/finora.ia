@@ -75,7 +75,7 @@ export async function ingestRawNotification(
   raw: RawNotificationInput
 ): Promise<DetectedTransaction | null> {
   const profile = await db.profile.get('user_profile');
-  let apiKey = (import.meta.env.VITE_GEMINI_API_KEY as string) || '';
+  let apiKey: string | undefined;
   if (profile?.apiKeyCustom) {
     const decrypted = await decryptText(profile.apiKeyCustom);
     if (decrypted) apiKey = decrypted;

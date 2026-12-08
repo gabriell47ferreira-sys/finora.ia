@@ -3,7 +3,7 @@ import { SlidersHorizontal, Eye, EyeOff, Bell } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
 import { useFinance } from '../../context/FinanceContext';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, toLocalISODate } from '../../utils/formatters';
 
 export const Header: React.FC = () => {
   const { profile, setActiveTab, activeTab, isPrivacyMode, togglePrivacyMode } = useFinance();
@@ -21,7 +21,7 @@ export const Header: React.FC = () => {
     return 'Boa noite';
   };
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = toLocalISODate();
 
   return (
     <header className="relative z-10 px-5 pt-6 pb-4 flex items-center justify-between">
