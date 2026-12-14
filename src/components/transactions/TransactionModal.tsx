@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Trash2, Calendar, CreditCard, Tag, FileText, Check, Clock, Repeat } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import { TransactionType, PaymentMethod, TransactionStatus, RecurrenceFrequency } from '../../types/finance';
-import { toCents, fromCents } from '../../utils/formatters';
+import { toCents, toLocalISODate } from '../../utils/formatters';
 
 export const TransactionModal: React.FC = () => {
   const {
@@ -20,7 +20,7 @@ export const TransactionModal: React.FC = () => {
   const [description, setDescription] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [category, setCategory] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(toLocalISODate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [status, setStatus] = useState<TransactionStatus>('paid');
   const [notes, setNotes] = useState('');
@@ -45,7 +45,7 @@ export const TransactionModal: React.FC = () => {
       setAmountStr('');
       const filtered = categories.filter((c) => c.type === transactionModalInitialType);
       setCategory(filtered[0]?.name || (transactionModalInitialType === 'income' ? 'Salário' : 'Alimentação'));
-      setDate(new Date().toISOString().split('T')[0]);
+      setDate(toLocalISODate());
       setPaymentMethod('pix');
       setStatus('paid');
       setNotes('');

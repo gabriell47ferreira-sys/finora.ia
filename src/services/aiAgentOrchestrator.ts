@@ -7,7 +7,7 @@ import {
   Transaction,
   UserProfile,
 } from '../types/finance';
-import { formatCurrency, formatPercentage } from '../utils/formatters';
+import { formatCurrency, formatPercentage, toLocalISODate } from '../utils/formatters';
 import {
   CategorizeTransactionArgsSchema,
   CreateFinancialGoalArgsSchema,
@@ -19,6 +19,12 @@ import {
   UpdateTransactionArgsSchema,
   WRITE_APPROVAL_TOOLS,
 } from './aiTools';
+import {
+  AI_UNAVAILABLE_MESSAGE,
+  GEMINI_MODELS_POOL,
+  generateGeminiContent,
+  isAiAvailable,
+} from './geminiClient';
 
 export interface AgentContextInput {
   summary: FinancialSummary;
@@ -42,14 +48,8 @@ export interface ApprovedActionHandlers {
   addGoal: (goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
 }
 
-const GEMINI_MODELS_POOL = [
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-3.1-flash-lite',
-];
-
 function getTodayISO(): string {
-  return new Date().toISOString().split('T')[0];
+  return toLocalISODate();
 }
 
 /**
@@ -401,13 +401,13 @@ export async function runFinancialAgentTurn(
   userQuestion: string,
   ctx: AgentContextInput,
   chatHistory: Array<{ role: string; content: string }>,
-  apiKey: string,
+  apiKey: string | undefined,
   signal?: AbortSignal
 ): Promise<AgentTurnResult> {
-  if (!apiKey) {
+  if (!isAiAvailable(apiKey)) {
     return {
       success: false,
-      content: 'Nenhuma chave de API Gemini configurada. Adicione sua chave nas Configurações para usar o assistente.',
+      content: AI_UNAVAILABLE_MESSAGE,
       pendingActions: [],
     };
   }
@@ -447,22 +447,18 @@ export async function runFinancialAgentTurn(
           };
         }
 
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        const response = await generateGeminiContent(
+          model,
           {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal,
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: systemInstructionText }] },
-              contents: workingContents,
-              tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],
-              generationConfig: {
-                temperature: 0.5,
-                maxOutputTokens: 1000,
-              },
-            }),
-          }
+            system_instruction: { parts: [{ text: systemInstructionText }] },
+            contents: workingContents,
+            tools: [{ functionDeclarations: GEMINI_FUNCTION_DECLARATIONS }],
+            generationConfig: {
+              temperature: 0.5,
+              maxOutputTokens: 1000,
+            },
+          },
+          { apiKey, signal }
         );
 
         const data = await response.json().catch(() => ({}));

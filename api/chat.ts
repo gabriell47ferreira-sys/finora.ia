@@ -1,193 +1,213 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
-interface ChatRequestBody {
-  message: string;
-  chatHistory?: Array<{ role: string; content: string }>;
-  financialContext: {
-    userName: string;
-    currency: string;
-    currentBalance: string;
-    projectedBalance: string;
-    monthIncomePaid: string;
-    monthIncomePending: string;
-    monthExpensePaid: string;
-    monthExpensePending: string;
-    monthNetResult: string;
-    growthRates: {
-      incomeGrowth: string;
-      expenseGrowth: string;
-    };
-    categoryExpenses: Array<{
-      category: string;
-      amount: string;
-      percentage: number;
-      budgetLimit?: string;
-      isOverBudget?: boolean;
-    }>;
-    pendingBills: Array<{
-      description: string;
-      amount: string;
-      date: string;
-      category: string;
-    }>;
-    goals: Array<{
-      title: string;
-      targetAmount: string;
-      currentAmount: string;
-      progressPercentage: number;
-      remainingAmount: string;
-      deadline?: string;
-    }>;
-  };
-  customApiKey?: string;
-}
+/**
+ * FINORA AI - Proxy serverless para o Gemini.
+ *
+ * O cliente monta a requisição (system_instruction, contents, tools, generationConfig) e este
+ * endpoint apenas acrescenta a chave do servidor. Proteções:
+ *  - CORS restrito a origens conhecidas (ALLOWED_ORIGINS + origens do app Capacitor);
+ *  - lista fechada de modelos;
+ *  - limites de tamanho do corpo, de histórico e de tokens de saída;
+ *  - rate limit por IP (em memória, por instância — melhor esforço);
+ *  - chave no header (nunca na URL) e mensagens de erro genéricas.
+ *
+ * Limitação: sem login de usuário, qualquer cliente que imite uma origem permitida consegue
+ * usar o proxy dentro do rate limit. Defina também um limite de gasto/cota no Google Cloud.
+ *
+ * Variáveis de ambiente:
+ *  - GEMINI_API_KEY (obrigatória)
+ *  - ALLOWED_ORIGINS (opcional, separadas por vírgula; ex.: https://finora.vercel.app)
+ *  - RATE_LIMIT_PER_MINUTE (opcional, padrão 20)
+ */
 
-const GEMINI_MODELS_POOL = [
+const ALLOWED_MODELS = new Set([
   'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-3.1-flash-lite',
+]);
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://localhost', // Capacitor Android (androidScheme: https)
+  'capacitor://localhost', // Capacitor iOS
+  'http://localhost:5173', // vite dev
+  'http://localhost:4173', // vite preview
 ];
 
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_CONTENTS = 24;
+const MAX_OUTPUT_TOKENS = 1024;
+const RATE_WINDOW_MS = 60_000;
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function getAllowedOrigins(): Set<string> {
+  const fromEnv = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...fromEnv]);
+}
+
+function isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true; // requisições same-origin de navegação/servidor podem vir sem Origin
+  if (getAllowedOrigins().has(origin)) return true;
+  // Mesma origem do deploy (inclui previews da Vercel)
+  try {
+    return Boolean(host) && new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function getClientIp(req: VercelRequest): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const first = Array.isArray(fwd) ? fwd[0] : fwd?.split(',')[0];
+  return (first || req.socket?.remoteAddress || 'unknown').trim();
+}
+
+function isRateLimited(ip: string): boolean {
+  const limit = Number(process.env.RATE_LIMIT_PER_MINUTE) || 20;
+  const now = Date.now();
+
+  if (rateBuckets.size > 5000) {
+    for (const [key, bucket] of rateBuckets) {
+      if (bucket.resetAt <= now) rateBuckets.delete(key);
+    }
+  }
+
+  const bucket = rateBuckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > limit;
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Monta o corpo enviado ao Gemini apenas com campos conhecidos e limites aplicados. */
+function sanitizeRequest(raw: unknown): Record<string, unknown> | null {
+  if (!isPlainObject(raw)) return null;
+
+  const contents = raw.contents;
+  if (!Array.isArray(contents) || contents.length === 0 || contents.length > MAX_CONTENTS) {
+    return null;
+  }
+
+  const body: Record<string, unknown> = { contents };
+
+  if (isPlainObject(raw.system_instruction)) {
+    body.system_instruction = raw.system_instruction;
+  }
+  if (Array.isArray(raw.tools)) {
+    body.tools = raw.tools;
+  }
+
+  const gen = isPlainObject(raw.generationConfig) ? raw.generationConfig : {};
+  const generationConfig: Record<string, unknown> = {
+    temperature: clamp(gen.temperature, 0, 1, 0.5),
+    maxOutputTokens: clamp(gen.maxOutputTokens, 1, MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
+  };
+  if (gen.responseMimeType === 'application/json' || gen.responseMimeType === 'text/plain') {
+    generationConfig.responseMimeType = gen.responseMimeType;
+  }
+  body.generationConfig = generationConfig;
+
+  return body;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+
+  if (!isOriginAllowed(origin, host)) {
+    return res.status(403).json({ error: 'FORBIDDEN_ORIGIN' });
+  }
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    return res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
   }
 
-  const { message, chatHistory = [], financialContext, customApiKey } = (req.body || {}) as ChatRequestBody;
-
-  if (!message || typeof message !== 'string') {
-    return res.status(400).json({ error: 'Mensagem inválida ou ausente.' });
-  }
-
-  const geminiKey = customApiKey?.startsWith('AQ.')
-    ? customApiKey
-    : process.env.GEMINI_API_KEY || (customApiKey && !customApiKey.startsWith('sk-') ? customApiKey : null);
-
-  const openaiKey = (!geminiKey && customApiKey?.startsWith('sk-'))
-    ? customApiKey
-    : process.env.OPENAI_API_KEY;
-
-  if (!geminiKey && !openaiKey) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
     return res.status(503).json({
       error: 'AI_KEY_NOT_CONFIGURED',
-      message: 'Nenhuma chave de API (Gemini ou OpenAI) foi configurada.',
+      message: 'O assistente não está configurado no servidor.',
     });
   }
 
-  const userName = financialContext?.userName || 'você';
+  if (isRateLimited(getClientIp(req))) {
+    res.setHeader('Retry-After', String(RATE_WINDOW_MS / 1000));
+    return res.status(429).json({
+      error: 'RATE_LIMITED',
+      message: 'Muitas solicitações em pouco tempo. Aguarde um minuto e tente novamente.',
+    });
+  }
 
-  const systemInstructionText = `Você é o FINORA, assistente e parceiro financeiro pessoal de ${userName}.
+  const payload = req.body;
+  let payloadSize = 0;
+  try {
+    payloadSize = Buffer.byteLength(JSON.stringify(payload ?? ''), 'utf8');
+  } catch {
+    return res.status(400).json({ error: 'INVALID_BODY' });
+  }
+  if (payloadSize > MAX_BODY_BYTES) {
+    return res.status(413).json({ error: 'PAYLOAD_TOO_LARGE' });
+  }
 
-DIRETRIZES DE PERSONALIDADE E HUMANIZAÇÃO:
-1. NUNCA REPITA APRESENTAÇÕES ROBÓTICAS OU MENSAGENS PADRÃO:
-   - PROIBIDO começar respostas com introduções decoradas como: "Olá, ${userName}! É um prazer imenso falar com você. Como o FINORA AI, meu propósito é atuar como seu consultor de elite...", "Analisando seu perfil neste momento vejo que...", etc.
-   - Fale como uma pessoa real: natural, acolhedor, inteligente, perspicaz e direto ao ponto.
-   - Em uma conversa já iniciada, continue o diálogo com naturalidade ("Com certeza!", "Boa pergunta!", "Olha só:", ou entre direto na resposta).
+  if (!isPlainObject(payload) || typeof payload.model !== 'string' || !ALLOWED_MODELS.has(payload.model)) {
+    return res.status(400).json({ error: 'INVALID_MODEL' });
+  }
 
-2. USO ORGÂNICO DOS DADOS FINANCEIROS:
-   - Saldo Atual: ${financialContext?.currentBalance} | Receitas: ${financialContext?.monthIncomePaid} | Despesas: ${financialContext?.monthExpensePaid}
-   - Contas pendentes: ${JSON.stringify(financialContext?.pendingBills || [])}
-   - Metas: ${JSON.stringify(financialContext?.goals || [])}
-   - Categorias: ${JSON.stringify(financialContext?.categoryExpenses || [])}
-   - Use esses dados apenas quando for relevante para a pergunta. Se a pessoa perguntou sobre suas capacidades ou conselhos gerais, responda a isso diretamente sem ler o extrato inteiro desnecessariamente.
-   - NUNCA invente números, datas ou contas.
-
-3. ESTILO DE RESPOSTA:
-   - Português do Brasil, tom amigável e consultivo.
-   - Respostas fluidas e limpas, fáceis de ler no celular, usando negrito nos pontos-chave e listas curtas quando necessário.`;
+  const geminiBody = sanitizeRequest(payload.request);
+  if (!geminiBody) {
+    return res.status(400).json({ error: 'INVALID_REQUEST' });
+  }
 
   try {
-    // 1. Try Gemini models pool with automatic fallback
-    if (geminiKey) {
-      const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
-
-      for (const h of chatHistory) {
-        if (h.content && h.content.trim()) {
-          contents.push({
-            role: h.role === 'model' ? 'model' : 'user',
-            parts: [{ text: h.content }],
-          });
-        }
-      }
-
-      contents.push({
-        role: 'user',
-        parts: [{ text: message }],
-      });
-
-      for (const model of GEMINI_MODELS_POOL) {
-        try {
-          const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-          const geminiResponse = await fetch(geminiUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              system_instruction: {
-                parts: [{ text: systemInstructionText }],
-              },
-              contents,
-              generationConfig: {
-                temperature: 0.6,
-                maxOutputTokens: 1000,
-              },
-            }),
-          });
-
-          if (geminiResponse.ok) {
-            const data = await geminiResponse.json();
-            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (text) {
-              return res.status(200).json({ content: text });
-            }
-          }
-        } catch (mErr) {
-          console.warn(`Error on ${model}, falling back...`, mErr);
-        }
-      }
-    }
-
-    // 2. OpenAI Fallback if configured
-    if (openaiKey) {
-      const openAiMessages = [
-        { role: 'system', content: systemInstructionText },
-        ...chatHistory.map((h) => ({
-          role: h.role === 'model' ? 'assistant' : 'user',
-          content: h.content,
-        })),
-        { role: 'user', content: message },
-      ];
-
-      const openAiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+    const upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`,
+      {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${openaiKey}`,
+          'x-goog-api-key': apiKey,
         },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: openAiMessages,
-          temperature: 0.6,
-          max_tokens: 800,
-        }),
-      });
-
-      if (openAiRes.ok) {
-        const openAiData = await openAiRes.json();
-        const text = openAiData?.choices?.[0]?.message?.content;
-        if (text) {
-          return res.status(200).json({ content: text });
-        }
+        body: JSON.stringify(geminiBody),
       }
+    );
+
+    const data = await upstream.json().catch(() => null);
+
+    if (!upstream.ok || !data) {
+      console.warn(`FINORA proxy: Gemini ${payload.model} respondeu ${upstream.status}`);
+      // Não repassa a mensagem do Google (pode conter detalhes internos do projeto)
+      return res.status(upstream.status === 429 ? 429 : 502).json({
+        error: { message: upstream.status === 429 ? 'HIGH_DEMAND' : 'UPSTREAM_ERROR' },
+      });
     }
 
-    return res.status(503).json({
-      error: 'HIGH_DEMAND',
-      message: 'Os modelos de IA estão com alta demanda temporária no momento.',
-    });
-  } catch (error: any) {
-    return res.status(500).json({
-      error: 'INTERNAL_SERVER_ERROR',
-      message: error?.message || 'Erro ao processar inteligência financeira.',
-    });
+    return res.status(200).json({ candidates: data.candidates ?? [] });
+  } catch (err) {
+    console.error('FINORA proxy: falha ao contatar o Gemini', err);
+    return res.status(502).json({ error: { message: 'UPSTREAM_ERROR' } });
   }
 }

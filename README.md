@@ -121,5 +121,9 @@ npm run build
 1. Suba o projeto para um repositório no GitHub.
 2. Importe o projeto no painel da **Vercel** (`https://vercel.com/new`).
 3. Em **Environment Variables**, adicione:
-   - `OPENAI_API_KEY`: sua chave de API da OpenAI (`sk-...`).
+   - `GEMINI_API_KEY`: chave do Gemini usada **somente no servidor** pelo proxy `/api/chat`.
+   - `ALLOWED_ORIGINS` (opcional): origens extras permitidas, separadas por vírgula (ex.: `https://seu-dominio.com`). O próprio domínio do deploy e o app Android já são aceitos.
+   - `RATE_LIMIT_PER_MINUTE` (opcional, padrão `20`).
+   - ⚠️ **Nunca** crie variáveis `VITE_*` com chaves de API: tudo que começa com `VITE_` é embutido no JavaScript público do app.
+   - Configure também um limite de cota/gasto da chave no Google Cloud.
 4. Clique em **Deploy**. O Vercel detectará automaticamente a configuração do Vite e o endpoint de API serverless em `/api/chat.ts`.

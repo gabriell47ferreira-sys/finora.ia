@@ -114,7 +114,8 @@ export function calculateExpenses(transactions: Transaction[]): {
  */
 export function groupExpensesByCategory(
   transactions: Transaction[],
-  budgets: CategoryBudget[] = []
+  budgets: CategoryBudget[] = [],
+  targetYearMonth?: string
 ): Array<{
   category: string;
   amount: number;
@@ -147,11 +148,23 @@ export function groupExpensesByCategory(
     'Assinaturas': '#6366F1',
     'Contas': '#14B8A6',
     'Outros': '#94A3B8',
+    'Outros (Despesa)': '#94A3B8',
+    'Outros (Receita)': '#818CF8',
   };
 
+  // Orçamentos genéricos (sem month) aplicados primeiro; específicos do mês sobrescrevem
   const budgetMap = new Map<string, number>();
   for (const b of budgets) {
-    budgetMap.set(b.category, b.monthlyLimit);
+    if (!b.month) {
+      budgetMap.set(b.category, b.monthlyLimit);
+    }
+  }
+  if (targetYearMonth) {
+    for (const b of budgets) {
+      if (b.month === targetYearMonth) {
+        budgetMap.set(b.category, b.monthlyLimit);
+      }
+    }
   }
 
   const result = Array.from(expenseMap.entries())
@@ -217,11 +230,14 @@ export function generateFinancialSummary(
   const incomeGrowth = calculateGrowthRate(monthInc.paid, prevInc.paid);
 
   // Category breakdown
-  const categoryExpenses = groupExpensesByCategory(monthTransactions, budgets);
+  const categoryExpenses = groupExpensesByCategory(monthTransactions, budgets, currentMonth);
 
-  // Pending bills
-  const pendingBills = monthTransactions.filter(
-    (tx) => tx.type === 'expense' && tx.status === 'pending'
+  // Pending bills (inclui contas pendentes do mês atual e atrasadas de meses anteriores)
+  const pendingBills = allTransactions.filter(
+    (tx) =>
+      tx.type === 'expense' &&
+      tx.status === 'pending' &&
+      tx.date.slice(0, 7) <= currentMonth
   );
   const pendingBillsCount = pendingBills.length;
   const pendingBillsTotal = pendingBills.reduce((acc, tx) => acc + tx.amount, 0);

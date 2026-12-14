@@ -38,17 +38,37 @@ export const AppLayout: React.FC = () => {
 
   useEffect(() => {
     setIsLocked(isPrivacyLockEnabled());
+
+    let hiddenAt = 0;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+      } else if (
+        document.visibilityState === 'visible' &&
+        isPrivacyLockEnabled() &&
+        hiddenAt > 0 &&
+        Date.now() - hiddenAt > 15_000
+      ) {
+        setIsLocked(true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await verifyPrivacyPin(pinInput);
-    if (ok) {
+    const res = await verifyPrivacyPin(pinInput);
+    if (res.ok) {
       setIsLocked(false);
       setPinInput('');
       setPinError('');
+    } else if (res.lockoutSeconds > 0) {
+      setPinError(`Muitas tentativas. Aguarde ${res.lockoutSeconds}s para tentar novamente.`);
+      setPinInput('');
     } else {
-      setPinError('PIN incorreto. Tente novamente.');
+      setPinError(`PIN incorreto. Restam ${res.attemptsLeft} tentativa(s).`);
       setPinInput('');
     }
   };

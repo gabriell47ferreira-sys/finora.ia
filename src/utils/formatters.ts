@@ -19,19 +19,34 @@ export function formatCurrency(cents: number): string {
   return isNegative ? `-${formatted}` : formatted;
 }
 
-// Converts float/reals or user string input into integer cents
+// Converts float/reals or user string input into integer cents.
+// Aceita os dois formatos que chegam da interface:
+//  - pt-BR digitado/colado: "1.250,50", "45,90", "R$ 45,9"
+//  - valor de <input type="number">, que SEMPRE usa ponto decimal: "45.9", "1250.50"
 export function toCents(value: number | string): number {
   if (typeof value === 'number') {
-    return Math.round(value * 100);
+    return Number.isFinite(value) ? Math.round(value * 100) : 0;
   }
 
-  // Clean string (e.g. "R$ 1.250,50" -> "1250.50")
-  const cleaned = value
-    .replace(/[^\d,-]/g, '')
-    .replace(',', '.');
+  let cleaned = value.trim().replace(/[^\d,.-]/g, '');
+  if (!cleaned) return 0;
 
-  const parsed = parseFloat(cleaned);
-  return isNaN(parsed) ? 0 : Math.round(parsed * 100);
+  const isNegative = cleaned.startsWith('-');
+  cleaned = cleaned.replace(/-/g, '');
+
+  if (cleaned.includes(',')) {
+    // Formato brasileiro: ponto = milhar, vírgula = decimal
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if ((cleaned.match(/\./g) || []).length > 1) {
+    // "1.250.000" sem vírgula: pontos são separadores de milhar
+    cleaned = cleaned.replace(/\./g, '');
+  }
+  // Caso contrário, um único ponto é separador decimal (padrão do input numérico)
+
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed)) return 0;
+  const cents = Math.round(parsed * 100);
+  return isNegative ? -cents : cents;
 }
 
 // Converts cents to float number (e.g. 15050 -> 150.5)
@@ -64,16 +79,25 @@ export function formatDate(dateStr: string, style: 'short' | 'medium' | 'full' =
   }).format(date);
 }
 
+// Data local no formato 'YYYY-MM-DD'.
+// NÃO use toISOString() para isso: ele converte para UTC e, no Brasil (UTC-3),
+// depois das 21h devolve o dia seguinte.
+export function toLocalISODate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 // Returns human friendly grouping label: "HOJE", "ONTEM", or formatted date
-export function getDateGroupLabel(dateStr: string): string {
-  const today = new Date();
+export function getDateGroupLabel(dateStr: string, now: Date = new Date()): string {
   const target = new Date(dateStr + 'T00:00:00');
-  
-  const todayStr = today.toISOString().split('T')[0];
-  
-  const yesterday = new Date(today);
+
+  const todayStr = toLocalISODate(now);
+
+  const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().split('T')[0];
+  const yesterdayStr = toLocalISODate(yesterday);
 
   if (dateStr === todayStr) {
     return 'HOJE';

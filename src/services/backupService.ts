@@ -4,12 +4,12 @@
  */
 
 import { z } from 'zod';
-import { db } from '../db/database';
+import { db, migrateProfilePrivacy } from '../db/database';
 import {
   Transaction,
   Category,
 } from '../types/finance';
-import { fromCents } from '../utils/formatters';
+import { fromCents, toLocalISODate } from '../utils/formatters';
 
 const LAST_BACKUP_KEY = 'finora_last_backup_timestamp';
 
@@ -70,6 +70,7 @@ export const UserProfileBackupSchema = z.object({
   aiExternalConsent: z.boolean(),
   hasCompletedOnboarding: z.boolean(),
   apiKeyCustom: z.string().optional(),
+  aiConsentVersion: z.number().int().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -79,7 +80,27 @@ export const ChatMessageBackupSchema = z.object({
   role: z.enum(['user', 'assistant', 'system']),
   content: z.string(),
   timestamp: z.string(),
+  pendingActions: z.array(z.any()).optional(),
   actionCards: z.array(z.any()).optional(),
+});
+
+export const DetectedTransactionBackupSchema = z.object({
+  id: z.string(),
+  sourceApp: z.string(),
+  packageName: z.string(),
+  rawTitle: z.string(),
+  rawSummary: z.string(),
+  description: z.string(),
+  amount: z.number().int().nonnegative(),
+  type: z.enum(['income', 'expense']),
+  operationKind: z.string(),
+  category: z.string(),
+  paymentMethod: z.enum(['pix', 'credit', 'debit', 'cash', 'transfer', 'other']),
+  date: z.string(),
+  detectedAt: z.string(),
+  status: z.enum(['pending', 'approved', 'ignored']),
+  confidence: z.enum(['deterministic', 'ai']),
+  fingerprint: z.string(),
 });
 
 export const FinoraBackupSchemaV1 = z.object({
@@ -93,6 +114,7 @@ export const FinoraBackupSchemaV1 = z.object({
   goals: z.array(GoalBackupSchema),
   budgets: z.array(BudgetBackupSchema),
   chatMessages: z.array(ChatMessageBackupSchema).optional(),
+  detectedTransactions: z.array(DetectedTransactionBackupSchema).optional(),
 });
 
 export type BackupDataV1 = z.infer<typeof FinoraBackupSchemaV1>;
@@ -127,14 +149,16 @@ export async function calculateDataChecksum(payloadWithoutChecksum: Omit<BackupD
  * Generates a full structured backup object from the local IndexedDB.
  */
 export async function generateFullBackup(): Promise<BackupDataV1> {
-  const [profile, transactions, categories, goals, budgets, chatMessages] = await Promise.all([
-    db.profile.get('user_profile'),
-    db.transactions.toArray(),
-    db.categories.toArray(),
-    db.goals.toArray(),
-    db.budgets.toArray(),
-    db.chatMessages.toArray(),
-  ]);
+  const [profile, transactions, categories, goals, budgets, chatMessages, detectedTransactions] =
+    await Promise.all([
+      db.profile.get('user_profile'),
+      db.transactions.toArray(),
+      db.categories.toArray(),
+      db.goals.toArray(),
+      db.budgets.toArray(),
+      db.chatMessages.toArray(),
+      db.detectedTransactions.toArray(),
+    ]);
 
   const rawBackup: Omit<BackupDataV1, 'checksum'> = {
     version: 1,
@@ -146,6 +170,7 @@ export async function generateFullBackup(): Promise<BackupDataV1> {
     goals,
     budgets,
     chatMessages,
+    detectedTransactions,
   };
 
   const checksum = await calculateDataChecksum(rawBackup);
@@ -160,7 +185,7 @@ export async function downloadFullBackupJSON(): Promise<string> {
   const jsonString = JSON.stringify(backup, null, 2);
   const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
 
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = toLocalISODate();
   const fileName = `finora-backup-v1-${dateStr}.json`;
 
   triggerFileDownload(blob, fileName);
@@ -235,7 +260,7 @@ export async function downloadTransactionsCSV(): Promise<string> {
   const csvContent = generateTransactionsCSV(transactions, categories);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
 
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = toLocalISODate();
   const fileName = `finora-extrato-${dateStr}.csv`;
 
   triggerFileDownload(blob, fileName);
@@ -280,12 +305,15 @@ export async function validateBackupJSON(rawJsonString: string): Promise<BackupV
 
     const data = parseResult.data;
 
-    // Optional Checksum Validation
+    // Strict Checksum Validation when checksum is provided
     if (data.checksum) {
       const { checksum, ...rest } = data;
       const recomputed = await calculateDataChecksum(rest);
       if (checksum !== recomputed) {
-        console.warn('FINORA Backup: Checksum divergente. O arquivo pode ter sido editado externamente.');
+        return {
+          valid: false,
+          error: 'Checksum SHA-256 divergente: o arquivo de backup foi alterado ou está corrompido.',
+        };
       }
     }
 
@@ -314,7 +342,15 @@ export async function validateBackupJSON(rawJsonString: string): Promise<BackupV
 export async function restoreDatabaseFromBackup(backupData: BackupDataV1): Promise<void> {
   await db.transaction(
     'rw',
-    [db.transactions, db.categories, db.goals, db.budgets, db.profile, db.chatMessages],
+    [
+      db.transactions,
+      db.categories,
+      db.goals,
+      db.budgets,
+      db.profile,
+      db.chatMessages,
+      db.detectedTransactions,
+    ],
     async () => {
       // 1. Clear existing records safely
       await Promise.all([
@@ -324,11 +360,18 @@ export async function restoreDatabaseFromBackup(backupData: BackupDataV1): Promi
         db.budgets.clear(),
         db.profile.clear(),
         db.chatMessages.clear(),
+        db.detectedTransactions.clear(),
       ]);
 
       // 2. Insert records from validated backup
       if (backupData.profile) {
-        await db.profile.put(backupData.profile);
+        // Backups antigos podem trazer a chave embutida em texto puro e consentimento automático
+        const privacyFix = migrateProfilePrivacy(backupData.profile) || {};
+        const restoredProfile = { ...backupData.profile, ...privacyFix };
+        if ('apiKeyCustom' in privacyFix && privacyFix.apiKeyCustom === undefined) {
+          delete restoredProfile.apiKeyCustom;
+        }
+        await db.profile.put(restoredProfile);
       }
       if (backupData.transactions.length > 0) {
         await db.transactions.bulkAdd(backupData.transactions);
@@ -344,6 +387,9 @@ export async function restoreDatabaseFromBackup(backupData: BackupDataV1): Promi
       }
       if (backupData.chatMessages && backupData.chatMessages.length > 0) {
         await db.chatMessages.bulkAdd(backupData.chatMessages);
+      }
+      if (backupData.detectedTransactions && backupData.detectedTransactions.length > 0) {
+        await db.detectedTransactions.bulkAdd(backupData.detectedTransactions as never[]);
       }
     }
   );

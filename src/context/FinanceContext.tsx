@@ -15,6 +15,7 @@ import {
   TransactionType,
 } from '../types/finance';
 import { generateFinancialSummary } from '../engine/financeEngine';
+import { computeMissingRecurringTransactions } from '../engine/recurrenceEngine';
 import { getCurrentYearMonth } from '../utils/formatters';
 
 import {
@@ -177,9 +178,18 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // Initialize DB once on app mount
+  // Initialize DB once on app mount and materialize due recurring transactions
   useEffect(() => {
-    initializeDatabase().then(() => {
+    initializeDatabase().then(async () => {
+      try {
+        const existing = await db.transactions.toArray();
+        const missing = computeMissingRecurringTransactions(existing);
+        if (missing.length > 0) {
+          await db.transactions.bulkPut(missing);
+        }
+      } catch {
+        // Não bloqueia abertura se falhar recorrência
+      }
       setIsInitialized(true);
     });
   }, []);

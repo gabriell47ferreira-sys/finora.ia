@@ -5,6 +5,8 @@ import {
   RawNotificationInput,
   TransactionType,
 } from '../types/finance';
+import { toLocalISODate } from '../utils/formatters';
+import { generateGeminiContent, isAiAvailable } from './geminiClient';
 
 const PACKAGE_TO_BANK: Record<string, string> = {
   'com.nu.production': 'Nubank',
@@ -39,7 +41,12 @@ export function resolveSourceApp(packageName: string): string {
  * Retorna null se não houver valor monetário válido.
  */
 export function extractAmountCentsBRL(text: string): number | null {
-  const match = text.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i);
+  // Remove frases de limite/saldo disponível para não capturar o limite como valor da compra
+  const sanitized = text.replace(
+    /(?:limite|saldo)\s+(?:dispon[ií]vel|atual|restante)\s*(?:de|:)?\s*R?\$?\s*[\d.,]+/gi,
+    ''
+  );
+  const match = sanitized.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i);
   if (!match) return null;
 
   const normalized = match[1].replace(/\./g, '').replace(',', '.');
@@ -52,36 +59,81 @@ export function buildNotificationFingerprint(
   packageName: string,
   amountCents: number,
   dateISO: string,
-  normalizedText: string
+  normalizedText: string,
+  postTime?: number
 ): string {
   const snippet = normalizedText.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
-  return `${packageName}|${amountCents}|${dateISO}|${snippet}`;
+  const minuteBucket = postTime ? Math.floor(postTime / 60_000) : 0;
+  return `${packageName}|${amountCents}|${dateISO}|${minuteBucket}|${snippet}`;
+}
+
+const LEARNED_CATEGORIES_KEY = 'finora_learned_categories';
+
+export function getLearnedCategoriesMap(): Record<string, string> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LEARNED_CATEGORIES_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveMerchantCategoryPreference(description: string, category: string): void {
+  if (typeof localStorage === 'undefined' || !description.trim() || !category.trim()) return;
+  const key = description
+    .toLowerCase()
+    .replace(/^(nubank|banco inter|ita[uú]|bradesco|santander|picpay|mercado pago):\s*/i, '')
+    .replace(/r\$\s*[\d.,]+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+  if (key.length < 3) return;
+  const map = getLearnedCategoriesMap();
+  map[key] = category;
+  localStorage.setItem(LEARNED_CATEGORIES_KEY, JSON.stringify(map));
+}
+
+function findLearnedCategory(textLower: string): string | null {
+  const map = getLearnedCategoriesMap();
+  for (const [merchantKey, cat] of Object.entries(map)) {
+    if (merchantKey.length >= 3 && textLower.includes(merchantKey)) {
+      return cat;
+    }
+  }
+  return null;
 }
 
 function inferCategoryFromText(textLower: string, type: TransactionType): string {
+  const learned = findLearnedCategory(textLower);
+  if (learned) return learned;
+
+  // Remove valores monetários antes de testar palavras-chave (evita "R$ 99,90" casar com 99)
+  const textNoAmounts = textLower.replace(/r\$\s*[\d.,]+/gi, '');
+
   if (type === 'income') {
-    if (/(sal[aá]rio|pagamento recebido|holerite|provento)/.test(textLower)) return 'Salário';
-    if (/(cashback|recompensa|b[oô]nus)/.test(textLower)) return 'Renda extra';
-    if (/(estorno|reembolso|devolu[çc][aã]o)/.test(textLower)) return 'Outros (Receita)';
+    if (/(sal[aá]rio|pagamento recebido|holerite|provento)/.test(textNoAmounts)) return 'Salário';
+    if (/(cashback|recompensa|b[oô]nus)/.test(textNoAmounts)) return 'Renda extra';
+    if (/(estorno|reembolso|devolu[çc][aã]o)/.test(textNoAmounts)) return 'Outros (Receita)';
     return 'Renda extra';
   }
 
-  if (/(ifood|rappi|restaurante|lanchonete|padaria|caf[eé]|almo[çc]o|jantar|mercado|supermercado)/.test(textLower)) {
+  if (/(ifood|rappi|restaurante|lanchonete|padaria|caf[eé]|almo[çc]o|jantar|mercado|supermercado)/.test(textNoAmounts)) {
     return 'Alimentação';
   }
-  if (/(uber|99app|99|posto|combust[ií]vel|gasolina|estacionamento|ped[aá]gio|passagem)/.test(textLower)) {
+  if (/(uber|\b99app\b|\b99\b|posto|combust[ií]vel|gasolina|estacionamento|ped[aá]gio|passagem)/.test(textNoAmounts)) {
     return 'Transporte';
   }
-  if (/(farm[aá]cia|drogaria|cl[ií]nica|hospital|exame|m[eé]dico)/.test(textLower)) {
+  if (/(farm[aá]cia|drogaria|cl[ií]nica|hospital|exame|m[eé]dico)/.test(textNoAmounts)) {
     return 'Saúde';
   }
-  if (/(netflix|spotify|amazon prime|disney|youtube|assinatura|mensalidade)/.test(textLower)) {
+  if (/(netflix|spotify|amazon prime|disney|youtube|assinatura|mensalidade)/.test(textNoAmounts)) {
     return 'Assinaturas';
   }
-  if (/(boleto|energia|luz|[aá]gua|internet|telefone|fatura|condom[ií]nio)/.test(textLower)) {
+  if (/(boleto|energia|luz|[aá]gua|internet|telefone|fatura|condom[ií]nio)/.test(textNoAmounts)) {
     return 'Contas';
   }
-  if (/(shopping|loja|amazon|mercado livre|shopee|compra)/.test(textLower)) {
+  if (/(shopping|loja|amazon|mercado livre|shopee|compra)/.test(textNoAmounts)) {
     return 'Compras';
   }
   return 'Outros (Despesa)';
@@ -158,7 +210,7 @@ function classifyOperation(textLower: string): {
       label: 'Tarifa bancária',
     };
   }
-  if (/(transfer[eê]ncia|ted|doc)/.test(textLower)) {
+  if (/(transfer[eê]ncia|\bted\b|\bdoc\b)/.test(textLower)) {
     const isReceived = /(recebeu|recebida|creditada)/.test(textLower);
     return {
       operationKind: 'transfer',
@@ -200,13 +252,14 @@ export function parseNotificationDeterministic(
   const textLower = combined.toLowerCase();
   const op = classifyOperation(textLower);
   const sourceApp = resolveSourceApp(input.packageName);
-  const dateISO = new Date(input.postTime || Date.now()).toISOString().split('T')[0];
+  const dateISO = toLocalISODate(new Date(input.postTime || Date.now()));
   const category = inferCategoryFromText(textLower, op.type);
   const fingerprint = buildNotificationFingerprint(
     input.packageName,
     amountCents,
     dateISO,
-    combined
+    combined,
+    input.postTime
   );
 
   const cleanDesc =
@@ -247,7 +300,7 @@ export async function parseNotificationHybrid(
     return deterministic;
   }
 
-  if (!options?.allowAiFallback || !options.apiKey) {
+  if (!options?.allowAiFallback || !isAiAvailable(options.apiKey)) {
     return null;
   }
 
@@ -257,19 +310,16 @@ export async function parseNotificationHybrid(
 Título: "${input.title}"
 Texto: "${input.text}"`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${options.apiKey}`,
+    const res = await generateGeminiContent(
+      'gemini-2.5-flash-lite',
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      },
+      { apiKey: options.apiKey }
     );
 
     if (!res.ok) return null;
@@ -283,7 +333,7 @@ Texto: "${input.text}"`;
     }
 
     const amountCents = Math.round(parsed.amountBrl * 100);
-    const dateISO = new Date(input.postTime || Date.now()).toISOString().split('T')[0];
+    const dateISO = toLocalISODate(new Date(input.postTime || Date.now()));
     const sourceApp = resolveSourceApp(input.packageName);
     const type: TransactionType = parsed.type === 'income' ? 'income' : 'expense';
 

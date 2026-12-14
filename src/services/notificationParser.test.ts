@@ -77,4 +77,17 @@ describe('notificationParser', () => {
     });
     expect(result).toBeNull();
   });
+
+  it('does not misclassify R$ 99,90 as Transporte (99) or capture available limit', () => {
+    const result = parseNotificationDeterministic({
+      id: 'n5',
+      packageName: 'com.nu.production',
+      title: 'Compra aprovada no cartão',
+      text: 'Limite disponível de R$ 5.000,00. Compra de R$ 99,90 em Loja Centro.',
+      postTime: new Date('2026-12-14T14:00:00Z').getTime(),
+    });
+    expect(result).not.toBeNull();
+    expect(result?.amount).toBe(9990);
+    expect(result?.category).toBe('Compras');
+  });
 });
