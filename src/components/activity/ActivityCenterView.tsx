@@ -172,7 +172,7 @@ export const ActivityCenterView: React.FC = () => {
             </div>
             <div>
               <p className="text-xs font-bold text-white">
-                {status.supported ? 'Monitor Android Nativo' : 'Ambiente Web / PWA'}
+                {status.supported ? 'Monitor Android Nativo' : 'Importação & Análise Inteligente'}
               </p>
               <p className="text-[10px] text-[#A1A1A1]">
                 {status.supported
@@ -181,7 +181,7 @@ export const ActivityCenterView: React.FC = () => {
                       ? 'Escuta ativa de notificações bancárias'
                       : 'Permissão concedida (monitor pausado)'
                     : 'Aguardando autorização nas configurações do Android'
-                  : 'Captura automática exclusiva do app Android APK'}
+                  : 'Cole notificações bancárias ou simule para revisão'}
               </p>
             </div>
           </div>
@@ -226,7 +226,7 @@ export const ActivityCenterView: React.FC = () => {
         ) : (
           <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#222]">
             <p className="text-[10px] text-[#888] leading-snug">
-              Navegadores e iOS não permitem ler notificações de outros apps. Você pode simular abaixo para testar o parser inteligente.
+              A captura em segundo plano foi desabilitada nesta build APK para compatibilidade com o Google Play Protect. Você pode testar/simular ou usar o Agente IA para registrar por texto.
             </p>
             <button
               type="button"

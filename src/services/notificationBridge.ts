@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerPlugin } from '@capacitor/core';
 import { db } from '../db/database';
 import { DetectedTransaction, RawNotificationInput } from '../types/finance';
 import { decryptText } from './cryptoService';
@@ -21,7 +21,8 @@ const NotificationMonitorNative = registerPlugin<NotificationMonitorNativePlugin
 );
 
 export function isAndroidNativeMonitorSupported(): boolean {
-  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  // Desativado em builds APK sideloaded para evitar bloqueio rígido do Google Play Protect (BIND_NOTIFICATION_LISTENER_SERVICE).
+  return false;
 }
 
 export async function getMonitorStatus(): Promise<{
